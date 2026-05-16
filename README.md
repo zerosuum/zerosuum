@@ -1,9 +1,19 @@
-## Hi there 👋
+software engineering · data · ai · testing
+writing python for data. debugging drylabs.
 
-user zerosuum currently trying ✨ _get_to_know_more_bout_github_ ✨
+<br>
 
-- 🔭 I’m currently working on my cluelessness
-- 🌱 I’m currently learning data engineering
-- 👯 I’m looking to collaborate on ppl out there
-- 🤔 I’m looking for help with smart smart you gusy
-
+<table style="border: none; width: 100%; border-collapse: collapse;">
+  <tr style="border: none;">
+    <td style="border: none; vertical-align: top; width: 50%; padding-right: 20px;">
+      <b>stack</b><br><br>
+      <!--START_TECH_STACK-->
+      <!--END_TECH_STACK-->
+    </td>
+    <td style="border: none; vertical-align: top; width: 50%;">
+      <b>activities</b><br><br>
+      <!--START_ACTIVITY-->
+      <!--END_ACTIVITY-->
+    </td>
+  </tr>
+</table>
