@@ -1,29 +1,24 @@
-# zerosuum.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/index-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/index-light.svg">
+  <img alt="zerosuum — Della Nurizki, software engineering student at Universitas Gadjah Mada. Web systems, scientific computing, software quality. ASCII moth." src="./assets/index-light.svg" width="760">
+</picture>
 
-I'm Della, a software engineering student at Universitas Gadjah Mada, Indonesia.
-I mostly build web applications, and lately I've been exploring scientific software and reproducible computation.
-
-```text
-      . * .
-       \|/
-     -- | ,
-        |/       a little better, one change at a time.
-      \ |
-       \|
-      _/ \_
-```
+I build web applications and explore scientific software, with an interest in the small details that make systems reliable.
 
 ### Selected work
 
-- **SpiralFeed** — full-stack engineering for an aquaculture commerce platform; integrations, back-office workflows, and release quality.
-- **TigerCASPER** — ongoing scientific software work, with a focus on reproducibility and software testing.
-- **[MulaiDulu](https://github.com/zerosuum/uts-p1-24-541430-SV-24905)** — a task management application built with Laravel, Vue, PostgreSQL, and Docker.
-- **[RAG Engine](https://github.com/zerosuum/rag-engine)** — document retrieval coursework using FastAPI, ChromaDB, and MCP.
+| Project | Focus |
+| :-- | :-- |
+| SpiralFeed | Commerce systems, integrations, back-office workflows, release quality |
+| TigerCASPER | Scientific software, reproducibility, testing |
+| [MulaiDulu](https://github.com/zerosuum/uts-p1-24-541430-SV-24905) | Laravel, Vue, PostgreSQL, Docker |
+| [RAG Engine](https://github.com/zerosuum/rag-engine) | FastAPI, ChromaDB, MCP · coursework |
 
-### Field log
+### Activity index
 
 <!-- FIELDLOG:START -->
-The first public activity snapshot has not been generated yet.
+First public activity snapshot pending.
 <!-- FIELDLOG:END -->
 
-[Browse repositories](https://github.com/zerosuum?tab=repositories)
+[Repositories](https://github.com/zerosuum?tab=repositories) · [GitHub](https://github.com/zerosuum)
