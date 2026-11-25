@@ -32,6 +32,8 @@ QUERY = '''
 query($login:String!, $from:DateTime!, $to:DateTime!) {
   user(login:$login) {
     contributionsCollection(from:$from,to:$to) {
+      restrictedContributionsCount
+      contributionCalendar { totalContributions weeks { contributionDays { date contributionCount } } }
       commitContributionsByRepository(maxRepositories:100) {
         repository { nameWithOwner isPrivate primaryLanguage { name } }
         contributions(first:100) { pageInfo { hasNextPage } nodes { occurredAt isRestricted commitCount } }
@@ -79,6 +81,52 @@ def aggregate(collection, start, end):
     return dict(counts), daily
 
 
+def aggregate_shared(collection, start, end):
+    """Reconcile profile-visible calendar counts with public language details.
+
+    Restricted counts are GitHub's opt-in anonymized totals, not private repo
+    metadata. Other visible contributions may include repository creation or
+    activity in repos accessible to the workflow but excluded from language data.
+    """
+    public, _ = aggregate(collection, start, end)
+    calendar = collection['contributionCalendar']
+    daily = {}
+    for week in calendar['weeks']:
+        for row in week['contributionDays']:
+            day = datetime.fromisoformat(row['date']).date()
+            if start <= day < end:
+                if day in daily or type(row['contributionCount']) is not int or row['contributionCount'] < 0:
+                    raise ValueError('Invalid calendar day')
+                daily[day] = row['contributionCount']
+    dates = [start + timedelta(days=i) for i in range((end-start).days)]
+    if any(day not in daily for day in dates):
+        raise ValueError('Calendar coverage incomplete; previous graphics preserved')
+    values = [daily[day] for day in dates]
+    total = sum(values)
+    restricted = collection['restrictedContributionsCount']
+    if type(restricted) is not int or restricted < 0 or total != calendar['totalContributions']:
+        raise ValueError('Calendar totals inconsistent; previous graphics preserved')
+    remaining = total - sum(public.values()) - restricted
+    if remaining < 0:
+        raise ValueError('Contribution categories exceed calendar total; previous graphics preserved')
+    counts = dict(public)
+    if restricted:
+        counts['Restricted'] = restricted
+    if remaining:
+        counts['Other visible'] = remaining
+    return counts, values
+
+
+def ordered_keys(current, previous=None):
+    previous = previous or {}
+    keys = sorted(set(current) | set(previous), key=lambda k:(-current.get(k,0)-previous.get(k,0),k))
+    # Never hide the anonymized contribution category in the remainder.
+    if 'Restricted' in keys and keys.index('Restricted') >= 6 and len(keys) > 7:
+        keys.remove('Restricted')
+        keys.insert(5,'Restricted')
+    return keys
+
+
 def fetch_window(start,end,token):
     # End inclusive at the last second of the last complete UTC date.
     variables={'login':OWNER,'from':start.isoformat()+'T00:00:00Z',
@@ -89,11 +137,11 @@ def fetch_window(start,end,token):
         payload=json.load(response)
     if payload.get('errors') or not payload.get('data',{}).get('user'):
         raise RuntimeError('GitHub contribution query failed; existing graphics preserved')
-    return aggregate(payload['data']['user']['contributionsCollection'],start,end)
+    return aggregate_shared(payload['data']['user']['contributionsCollection'],start,end)
 
 
 def count_delta(current,previous):
-    keys=sorted(set(current)|set(previous),key=lambda k:(-current.get(k,0)-previous.get(k,0),k))
+    keys=ordered_keys(current,previous)
     rows=[(k,current.get(k,0)-previous.get(k,0)) for k in keys]
     if len(rows)>7:
         rows=rows[:6]+[('Other / unclassified',sum(v for _,v in rows[6:]))]
@@ -104,7 +152,7 @@ def delta(current, previous):
     """Common categories, exact integer rounding; share changes sum to zero."""
     if not previous or not sum(current.values()) or not sum(previous.values()):
         return []
-    keys = sorted(set(current) | set(previous), key=lambda k: (-current.get(k,0)-previous.get(k,0), k))
+    keys = ordered_keys(current,previous)
     def grouped(values):
         if len(keys) <= 7:
             return [values.get(k,0) for k in keys]
@@ -119,7 +167,7 @@ def render_svg(current, previous, days, now, theme):
     bg, ink, muted, rule = ('#161b22','#e6edf3','#a5b09f','#414b50') if dark else ('#f6f5ef','#29302a','#596747','#c9cdbf')
     colors = (['#c3cbc0','#829b77','#c09b71','#83a6bb','#a392bc','#d1b5a6','#747d86'] if dark
               else ['#505f4d','#78915e','#a76b35','#577c94','#77638e','#a57968','#737a83'])
-    parts = sorted(current.items(),key=lambda item:(-item[1],item[0]))
+    parts = [(k,current[k]) for k in ordered_keys(current)]
     if len(parts)>7:
         parts = parts[:6]+[('Other / unclassified',sum(n for _,n in parts[6:]))]
     total = sum(current.values())
@@ -128,8 +176,8 @@ def render_svg(current, previous, days, now, theme):
     height = 344 + max(0,len(changes)-1)*24 if changes else 344
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{height}" viewBox="0 0 760 {height}" role="img" aria-labelledby="title desc">']
     unit = 'pp' if share_mode else 'count'
-    desc = 'Mostly figuring things out. Public GitHub contributions by current repository primary language: '+', '.join(f'{name} {n}' for name,n in parts)+f'. Signal: {sum(days)} contributions in 30 complete UTC dates. Delta: previous 30 dates, {unit}: '+', '.join(f'{name} {n/10 if share_mode else n:+g}' for name,n in changes)+'. Not coding time.'
-    out.append('<title id="title">Public code statistics</title><desc id="desc">'+escape(desc)+'</desc>')
+    desc = 'Mostly figuring things out. Profile-visible GitHub contributions: public repository primary language, anonymized restricted counts, and other visible contributions: '+', '.join(f'{name} {n}' for name,n in parts)+f'. Signal: {sum(days)} contributions in 30 complete UTC dates. Delta: previous 30 dates, {unit}: '+', '.join(f'{name} {n/10 if share_mode else n:+g}' for name,n in changes)+'. Not coding time.'
+    out.append('<title id="title">Profile-visible contribution statistics</title><desc id="desc">'+escape(desc)+'</desc>')
     out.append(f'<rect width="760" height="{height}" rx="6" fill="{bg}"/><g font-family="ui-monospace,SFMono-Regular,Consolas,Liberation Mono,monospace" font-size="14" fill="{ink}">')
     def label(x,y,value,size=14,color=None,anchor='start'):
         out.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color or ink}" text-anchor="{anchor}">{escape(str(value))}</text>')
@@ -138,7 +186,7 @@ def render_svg(current, previous, days, now, theme):
     label(24,33,'mostly figuring things out...',19,muted)
     line(24,51,736,51)
     label(24,77,'spectrum',17)
-    label(736,77,'repo language / contributions / 30d',13,muted,'end')
+    label(736,77,'contribution mix / 30d',13,muted,'end')
     counts = [n for _,n in parts]
     idx = 0
     for color,cells in zip(colors,allocate(counts,CELLS)):
@@ -146,14 +194,14 @@ def render_svg(current, previous, days, now, theme):
             out.append(f'<rect x="{24+idx*712/CELLS:.2f}" y="90" width="{712/CELLS-2.6:.2f}" height="28" fill="{color}"/>')
             idx += 1
     if not total:
-        label(24,108,'no public contributions in this period',13,muted)
+        label(24,108,'no shared contributions in this period',13,muted)
     for i,((name,n),pct) in enumerate(zip(parts,allocate(counts,1000))):
         x,y = 24+(i%4)*180,139+(i//4)*20
         name = 'Other' if name == 'Other / unclassified' else name[:13]
         out.append(f'<rect x="{x}" y="{y-9}" width="8" height="8" fill="{colors[i]}"/>')
         label(x+13,y,f'{name} {pct/10:.1f}%',12,muted)
     label(24,190,'signal',17)
-    label(736,190,f'public contributions / 30d / {sum(days)}',13,muted,'end')
+    label(736,190,f'contributions / 30d / {sum(days)}',13,muted,'end')
     center,peak = 232,max(days,default=0)
     line(24,center,736,center,rule,'2 4')
     for i,n in enumerate(days):
@@ -179,9 +227,9 @@ def render_svg(current, previous, days, now, theme):
             label(736,y,f'{n/10:+.1f} pp' if share_mode else f'{n:+d}',13,muted,'end')
     else:
         label(736,271,'vs. previous 30d',13,muted,'end')
-        label(24,301,'no public contributions in either period',13,muted)
+        label(24,301,'no shared contributions in either period',13,muted)
     line(24,height-31,736,height-31)
-    note = 'public contributions / not coding time'
+    note = 'shared counts only / not coding time'
     label(24,height-12,note,11,muted)
     label(736,height-12,now.strftime('%Y-%m-%d UTC'),11,muted,'end')
     out.append('</g></svg>')
