@@ -18,7 +18,36 @@ I build web applications and explore scientific software, with an interest in th
 ### Activity index
 
 <!-- FIELDLOG:START -->
-First public activity snapshot pending.
+```text
+public original repositories    29
+stars received                   0
+
+primary language / repo count
+Kotlin                ##########          10
+Python                ########             8
+PHP                   ###                  3
+Blade                 ##                   2
+JavaScript            ##                   2
+Java                  #                    1
+```
+
+Repository inventory counts owned, non-fork public repos, excluding the profile. Primary language is not coding time or proficiency.
+
+```text
+18 Nov 2026 — 24 Nov 2026 UTC
+
+Wed Thu Fri Sat Sun Mon Tue
+ .   .   .   .   .   .   . 
+
+pushes              0
+PR events           0
+reviews             0
+issue events        0
+other events        0
+total events        0
+```
+
+Observed public GitHub events only; excludes this profile repository and private work. Pushes are events, not commit counts or coding hours. GitHub may delay or omit events.
 <!-- FIELDLOG:END -->
 
 [Repositories](https://github.com/zerosuum?tab=repositories) · [GitHub](https://github.com/zerosuum)
