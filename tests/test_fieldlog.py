@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from scripts.fieldlog import collect, render, replace_section, START, END
+from scripts.fieldlog import collect, render, render_index, repo_index, replace_section, START, END
 
 TODAY = date(2026, 11, 25)
 
@@ -36,6 +36,23 @@ class FieldLogTests(unittest.TestCase):
         for value in ('none', f'{END}{START}', f'{START}{START}{END}'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 replace_section(value, 'new')
+
+    def test_repo_inventory_filters_and_deduplicates(self):
+        def repo(ident, name='project', private=False, fork=False, owner='zerosuum', lang='Python', stars=2):
+            return {'id': ident, 'name': name, 'private': private, 'fork': fork,
+                    'owner': {'login': owner}, 'language': lang, 'stargazers_count': stars}
+        repos = [repo(1), repo(1), repo(2, name='zerosuum'), repo(3, private=True),
+                 repo(4, fork=True), repo(5, owner='other'), repo(6, lang='TypeScript')]
+        self.assertEqual(repo_index(repos), (2, 4, {'Python': 1, 'TypeScript': 1}))
+        out = render_index([], repos, TODAY, True, True)
+        self.assertIn('Python', out)
+        self.assertIn('Repository API page cap reached', out)
+        self.assertIn('not coding time', out)
+
+    def test_explicit_private_event_is_ignored(self):
+        private = event('secret', 20)
+        private['public'] = False
+        self.assertEqual(sum(collect([private], TODAY)[0].values()), 0)
 
 
 if __name__ == '__main__':
