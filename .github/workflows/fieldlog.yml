@@ -15,10 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
-      - name: Validate SVG assets
-        run: |
-          python3 -c "from xml.etree import ElementTree as E; E.parse('assets/index-dark.svg'); E.parse('assets/index-light.svg')"
-      - name: Preview real public activity
+      - name: Preview public composition
         if: github.event_name == 'pull_request'
         run: python3 scripts/fieldlog.py --preview
   refresh:
@@ -40,5 +37,5 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add README.md
-          git commit -m 'docs(profile): refresh public field log'
+          git commit -m 'docs(profile): refresh public code composition'
           git push
