@@ -3,29 +3,13 @@ import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from xml.sax.saxutils import escape
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 OWNER = 'zerosuum'
 CELLS = 72
-
-
-def eligible(repos):
-    unique = {}
-    for repo in repos:
-        if (repo.get('private') is not False or repo.get('fork') is not False
-                or repo.get('owner', {}).get('login', '').lower() != OWNER
-                or repo.get('name', '').lower() == OWNER):
-            continue
-        unique[repo['id']] = repo
-    return list(unique.values())
-
-
-def composition(repos):
-    counts = Counter(r.get('language') or 'Unclassified' for r in eligible(repos))
-    ordered = sorted(counts.items(), key=lambda x: (-x[1], x[0]))
-    return ordered if len(ordered) <= 7 else ordered[:6] + [('Other / unclassified', sum(n for _, n in ordered[6:]))]
 
 
 def allocate(counts, size):
@@ -41,43 +25,79 @@ def allocate(counts, size):
     return result
 
 
-def activity(events, now):
-    """Count observed public events in thirty complete UTC days, not hours."""
-    today = now.astimezone(timezone.utc).date()
-    first = today - timedelta(days=30)
-    days = [0] * 30
-    seen = set()
-    for event in events:
-        if event.get('public') is not True or event.get('repo', {}).get('name', '').lower() == f'{OWNER}/{OWNER}':
-            continue
-        day = datetime.fromisoformat(event['created_at'].replace('Z', '+00:00')).astimezone(timezone.utc).date()
-        i = (day - first).days
-        if 0 <= i < 30 and event['id'] not in seen:
-            seen.add(event['id'])
-            days[i] += 1
-    return days
+# GitHub counts commit contributions by day and other contributions as individual items.
+FIELDS = ('commitContributionsByRepository','issueContributionsByRepository',
+          'pullRequestContributionsByRepository','pullRequestReviewContributionsByRepository')
+QUERY = '''
+query($login:String!, $from:DateTime!, $to:DateTime!) {
+  user(login:$login) {
+    contributionsCollection(from:$from,to:$to) {
+      commitContributionsByRepository(maxRepositories:100) {
+        repository { nameWithOwner isPrivate primaryLanguage { name } }
+        contributions(first:100) { pageInfo { hasNextPage } nodes { occurredAt isRestricted commitCount } }
+      }
+      issueContributionsByRepository(maxRepositories:100) {
+        repository { nameWithOwner isPrivate primaryLanguage { name } }
+        contributions(first:100) { pageInfo { hasNextPage } nodes { occurredAt isRestricted } }
+      }
+      pullRequestContributionsByRepository(maxRepositories:100) {
+        repository { nameWithOwner isPrivate primaryLanguage { name } }
+        contributions(first:100) { pageInfo { hasNextPage } nodes { occurredAt isRestricted } }
+      }
+      pullRequestReviewContributionsByRepository(maxRepositories:100) {
+        repository { nameWithOwner isPrivate primaryLanguage { name } }
+        contributions(first:100) { pageInfo { hasNextPage } nodes { occurredAt isRestricted } }
+      }
+    }
+  }
+}
+'''
 
 
-def inventory(repos):
-    return dict(sorted(Counter(r.get('language') or 'Unclassified' for r in eligible(repos)).items()))
+def aggregate(collection, start, end):
+    counts, daily = Counter(), [0]*(end-start).days
+    for field in FIELDS:
+        groups = collection[field]
+        if len(groups)>=100:
+            raise ValueError('Repository query limit reached; refusing incomplete snapshot')
+        for group in groups:
+            repo=group['repository']
+            if repo.get('isPrivate') is not False or repo['nameWithOwner'].lower()==f'{OWNER}/{OWNER}':
+                continue
+            connection=group['contributions']
+            if connection['pageInfo']['hasNextPage']:
+                raise ValueError('Contribution query limit reached; refusing incomplete snapshot')
+            language=(repo.get('primaryLanguage') or {}).get('name') or 'Unclassified'
+            for node in connection['nodes']:
+                if node.get('isRestricted') is not False:
+                    continue
+                day=datetime.fromisoformat(node['occurredAt'].replace('Z','+00:00')).date()
+                if start<=day<end:
+                    n=node['commitCount'] if field==FIELDS[0] else 1
+                    counts[language]+=n
+                    daily[(day-start).days]+=n
+    return dict(counts), daily
 
 
-def record(history, current, now):
-    day = now.astimezone(timezone.utc).date()
-    cutoff = day - timedelta(days=90)
-    rows = {k: v for k, v in history.items() if cutoff.isoformat() <= k <= day.isoformat()}
-    rows[day.isoformat()] = current
-    return dict(sorted(rows.items()))
+def fetch_window(start,end,token):
+    # End inclusive at the last second of the last complete UTC date.
+    variables={'login':OWNER,'from':start.isoformat()+'T00:00:00Z',
+               'to':(end-timedelta(days=1)).isoformat()+'T23:59:59Z'}
+    request=Request('https://api.github.com/graphql',data=json.dumps({'query':QUERY,'variables':variables}).encode(),
+                    headers={'Authorization':f'Bearer {token}','Content-Type':'application/json','User-Agent':'zerosuum-fieldlog'})
+    with urlopen(request,timeout=45) as response:
+        payload=json.load(response)
+    if payload.get('errors') or not payload.get('data',{}).get('user'):
+        raise RuntimeError('GitHub contribution query failed; existing graphics preserved')
+    return aggregate(payload['data']['user']['contributionsCollection'],start,end)
 
 
-def baseline(history, now):
-    day = now.astimezone(timezone.utc).date()
-    candidates = []
-    for key, counts in history.items():
-        age = (day - datetime.fromisoformat(key).date()).days
-        if 28 <= age <= 35 and sum(counts.values()) > 0:
-            candidates.append((abs(age - 30), key, counts))
-    return min(candidates, key=lambda x: (x[0], x[1]))[1:] if candidates else (None, None)
+def count_delta(current,previous):
+    keys=sorted(set(current)|set(previous),key=lambda k:(-current.get(k,0)-previous.get(k,0),k))
+    rows=[(k,current.get(k,0)-previous.get(k,0)) for k in keys]
+    if len(rows)>7:
+        rows=rows[:6]+[('Other / unclassified',sum(v for _,v in rows[6:]))]
+    return sorted(rows,key=lambda x:(-abs(x[1]),x[0]))
 
 
 def delta(current, previous):
@@ -94,20 +114,21 @@ def delta(current, previous):
     return sorted(zip(names,(x-y for x,y in zip(a,b))), key=lambda x: (-abs(x[1]),x[0]))
 
 
-def render_svg(repos, events, now, theme, repo_limited=False, event_limited=False, history=None):
+def render_svg(current, previous, days, now, theme):
     dark = theme == 'dark'
     bg, ink, muted, rule = ('#161b22','#e6edf3','#a5b09f','#414b50') if dark else ('#f6f5ef','#29302a','#596747','#c9cdbf')
     colors = (['#c3cbc0','#829b77','#c09b71','#83a6bb','#a392bc','#d1b5a6','#747d86'] if dark
               else ['#505f4d','#78915e','#a76b35','#577c94','#77638e','#a57968','#737a83'])
-    parts = composition(repos)
-    total = sum(n for _,n in parts)
-    days = activity(events, now)
-    current = inventory(repos)
-    old_date, old = baseline(history or {},now)
-    changes = delta(current,old) if not repo_limited else []
+    parts = sorted(current.items(),key=lambda item:(-item[1],item[0]))
+    if len(parts)>7:
+        parts = parts[:6]+[('Other / unclassified',sum(n for _,n in parts[6:]))]
+    total = sum(current.values())
+    share_mode = bool(total and sum(previous.values()))
+    changes = delta(current,previous) if share_mode else count_delta(current,previous)
     height = 344 + max(0,len(changes)-1)*24 if changes else 344
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{height}" viewBox="0 0 760 {height}" role="img" aria-labelledby="title desc">']
-    desc = 'Mostly figuring things out. Spectrum: public repository primary language composition: ' + ', '.join(f'{name} {n}' for name,n in parts) + f'. Signal: {sum(days)} observed public events in thirty complete UTC days. Not coding time. Delta: ' + (f'repository share changes since {old_date}: ' + ', '.join(f'{name} {n/10:+.1f} percentage points' for name,n in changes) if changes else 'comparable baseline not available.')
+    unit = 'pp' if share_mode else 'count'
+    desc = 'Mostly figuring things out. Public GitHub contributions by current repository primary language: '+', '.join(f'{name} {n}' for name,n in parts)+f'. Signal: {sum(days)} contributions in 30 complete UTC dates. Delta: previous 30 dates, {unit}: '+', '.join(f'{name} {n/10 if share_mode else n:+g}' for name,n in changes)+'. Not coding time.'
     out.append('<title id="title">Public code statistics</title><desc id="desc">'+escape(desc)+'</desc>')
     out.append(f'<rect width="760" height="{height}" rx="6" fill="{bg}"/><g font-family="ui-monospace,SFMono-Regular,Consolas,Liberation Mono,monospace" font-size="14" fill="{ink}">')
     def label(x,y,value,size=14,color=None,anchor='start'):
@@ -117,7 +138,7 @@ def render_svg(repos, events, now, theme, repo_limited=False, event_limited=Fals
     label(24,33,'mostly figuring things out...',19,muted)
     line(24,51,736,51)
     label(24,77,'spectrum',17)
-    label(736,77,'primary language / public repos',13,muted,'end')
+    label(736,77,'repo language / contributions / 30d',13,muted,'end')
     counts = [n for _,n in parts]
     idx = 0
     for color,cells in zip(colors,allocate(counts,CELLS)):
@@ -125,14 +146,14 @@ def render_svg(repos, events, now, theme, repo_limited=False, event_limited=Fals
             out.append(f'<rect x="{24+idx*712/CELLS:.2f}" y="90" width="{712/CELLS-2.6:.2f}" height="28" fill="{color}"/>')
             idx += 1
     if not total:
-        label(24,108,'no eligible public repositories',13,muted)
+        label(24,108,'no public contributions in this period',13,muted)
     for i,((name,n),pct) in enumerate(zip(parts,allocate(counts,1000))):
         x,y = 24+(i%4)*180,139+(i//4)*20
         name = 'Other' if name == 'Other / unclassified' else name[:13]
         out.append(f'<rect x="{x}" y="{y-9}" width="8" height="8" fill="{colors[i]}"/>')
         label(x+13,y,f'{name} {pct/10:.1f}%',12,muted)
     label(24,190,'signal',17)
-    label(736,190,f'public events / 30d / {sum(days)}',13,muted,'end')
+    label(736,190,f'public contributions / 30d / {sum(days)}',13,muted,'end')
     center,peak = 232,max(days,default=0)
     line(24,center,736,center,rule,'2 4')
     for i,n in enumerate(days):
@@ -145,7 +166,7 @@ def render_svg(repos, events, now, theme, repo_limited=False, event_limited=Fals
             out.append(f'<rect x="{x-2:.2f}" y="{center-1:.2f}" width="4" height="2" fill="{rule}"/>')
     label(24,271,'delta',17)
     if changes:
-        label(736,271,f'vs. {old_date} / pp',13,muted,'end')
+        label(736,271,f'vs. previous 30d / {unit}',13,muted,'end')
         max_change = max(abs(n) for _,n in changes) or 1
         line(425,282,425,282+24*len(changes),rule,'3 3')
         for i,(name,n) in enumerate(changes):
@@ -155,63 +176,41 @@ def render_svg(repos, events, now, theme, repo_limited=False, event_limited=Fals
                 width = abs(n)*180/max_change
                 color = colors[1] if n>0 else colors[2]
                 out.append(f'<rect x="{425 if n>0 else 425-width:.2f}" y="{y-12}" width="{width:.2f}" height="14" fill="{color}"/>')
-            label(736,y,f'{n/10:+.1f} pp',13,muted,'end')
+            label(736,y,f'{n/10:+.1f} pp' if share_mode else f'{n:+d}',13,muted,'end')
     else:
-        label(736,271,'repository share / ~30d',13,muted,'end')
-        label(24,301,'collecting a comparable baseline' if not repo_limited else 'incomplete repository sample',13,muted)
+        label(736,271,'vs. previous 30d',13,muted,'end')
+        label(24,301,'no public contributions in either period',13,muted)
     line(24,height-31,736,height-31)
-    note = f'{total} public repos / not coding time'
-    if repo_limited or event_limited:
-        note = 'API cap reached / sample may be incomplete'
+    note = 'public contributions / not coding time'
     label(24,height-12,note,11,muted)
     label(736,height-12,now.strftime('%Y-%m-%d UTC'),11,muted,'end')
     out.append('</g></svg>')
     return ''.join(out)+'\n'
 
 
-def fetch_pages(endpoint, pages):
-    items = []
-    for page in range(1, pages + 1):
-        sep = '&' if '?' in endpoint else '?'
-        url = f'https://api.github.com{endpoint}{sep}per_page=100&page={page}'
-        request = Request(url, headers={'Accept': 'application/vnd.github+json',
-                          'User-Agent': 'zerosuum-fieldlog', 'X-GitHub-Api-Version': '2022-11-28'})
-        with urlopen(request, timeout=20) as response:
-            batch = json.load(response)
-        if not isinstance(batch, list):
-            raise ValueError('Expected GitHub API array')
-        items.extend(batch)
-        if len(batch) < 100:
-            return items, False
-    return items, True
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--preview', action='store_true')
-    args = parser.parse_args()
-    repos, r_limited = fetch_pages(f'/users/{OWNER}/repos?type=owner&sort=full_name',10)
-    events, e_limited = fetch_pages(f'/users/{OWNER}/events/public',3)
-    now = datetime.now(timezone.utc)
-    folder = Path(__file__).resolve().parents[1] / 'assets'
-    history_path = folder / 'inventory.json'
-    history = json.loads(history_path.read_text(encoding='utf-8')) if history_path.exists() else {}
-    if not r_limited:
-        history = record(history, inventory(repos), now)
-    generated = {theme:render_svg(repos,events,now,theme,r_limited,e_limited,history) for theme in ('dark','light')}
-    history_text = json.dumps(history,sort_keys=True,separators=(',',':'))+'\n'
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--preview',action='store_true')
+    args=parser.parse_args()
+    token=os.environ.get('GH_TOKEN')
+    if not token:
+        raise RuntimeError('GH_TOKEN is required for GitHub GraphQL')
+    now=datetime.now(timezone.utc)
+    end=now.date()
+    start=end-timedelta(days=30)
+    current,days=fetch_window(start,end,token)
+    previous,_=fetch_window(start-timedelta(days=30),start,token)
+    generated={theme:render_svg(current,previous,days,now,theme) for theme in ('dark','light')}
     if args.preview:
         for theme,svg in generated.items():
             print(f'PROFILE_SVG_{theme.upper()} {svg.strip()}')
-        print('PROFILE_HISTORY '+history_text.strip())
         return
-    folder.mkdir(exist_ok=True)
-    files = {folder / f'profile-{theme}.svg':svg for theme,svg in generated.items()}
-    files[history_path] = history_text
-    for path,value in files.items():
-        if not path.exists() or path.read_text(encoding='utf-8') != value:
-            path.write_text(value,encoding='utf-8')
+    folder=Path(__file__).resolve().parents[1]/'assets'
+    for theme,svg in generated.items():
+        path=folder/f'profile-{theme}.svg'
+        if not path.exists() or path.read_text(encoding='utf-8')!=svg:
+            path.write_text(svg,encoding='utf-8')
 
 
-if __name__ == '__main__':
+if __name__=='__main__':
     main()
