@@ -1,41 +1,62 @@
 import unittest
-from datetime import date
-from scripts.fieldlog import collect, render, replace_section, START, END
+from datetime import datetime, timezone
+from scripts.fieldlog import eligible, composition, allocate, recent_push_count, render, replace_section, START, END
 
-TODAY = date(2026, 11, 25)
-
-
-def event(ident, day, kind='PushEvent', repo='zerosuum/example'):
-    return {'id': ident, 'created_at': f'2026-11-{day:02d}T00:00:00Z', 'type': kind, 'repo': {'name': repo}}
+NOW = datetime(2026, 11, 25, tzinfo=timezone.utc)
 
 
-class FieldLogTests(unittest.TestCase):
-    def test_window_deduplication_and_exclusion(self):
-        events = [event('a', 18), event('a', 18), event('b', 24, 'IssuesEvent'),
-                  event('c', 17), event('d', 25), event('e', 22, repo='zerosuum/zerosuum')]
-        daily, kinds = collect(events, TODAY)
-        self.assertEqual(sum(daily.values()), 2)
-        self.assertEqual(kinds, {'PushEvent': 1, 'IssuesEvent': 1})
+def repo(i, name='project', private=False, fork=False, owner='zerosuum', language='Python', pushed='2026-11-01T00:00:00Z'):
+    return {'id': i, 'name': name, 'private': private, 'fork': fork,
+            'owner': {'login': owner}, 'language': language, 'pushed_at': pushed}
 
-    def test_empty_window(self):
-        self.assertIn('total events        0', render([], TODAY))
 
-    def test_other_events_and_partial_data(self):
-        out = render([event('x', 20, 'WatchEvent')], TODAY, True)
-        self.assertIn('other events        1', out)
-        self.assertIn('may be incomplete', out)
-        self.assertIn('not commit counts', out)
+class CompositionTests(unittest.TestCase):
+    def test_filter_and_deduplicate(self):
+        items = [repo(1), repo(1), repo(2, name='zerosuum'), repo(3, private=True),
+                 repo(4, fork=True), repo(5, owner='other'), repo(6, language=None)]
+        self.assertEqual(len(eligible(items)), 2)
+        self.assertEqual(composition(items), [('Python', 1), ('Unclassified', 1)])
 
-    def test_preserve_surrounding_content(self):
-        text = f'hello\n{START}\nold\n{END}\nbye\n'
-        actual = replace_section(text, 'new')
-        self.assertEqual(actual, f'hello\n{START}\nnew\n{END}\nbye\n')
-        self.assertEqual(replace_section(actual, 'new'), actual)
+    def test_exact_sum_and_determinism(self):
+        self.assertEqual(allocate([1, 1, 1], 1000), [334, 333, 333])
+        self.assertEqual(allocate([10, 8, 3, 2, 2, 1, 3], 29), [10, 8, 3, 2, 2, 1, 3])
+        self.assertEqual(sum(allocate([99, 1, 1], 36)), 36)
+        self.assertEqual(allocate([0, 0], 36), [0, 0])
 
-    def test_reject_invalid_markers(self):
-        for value in ('none', f'{END}{START}', f'{START}{START}{END}'):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                replace_section(value, 'new')
+    def test_grouping_keeps_denominator(self):
+        items = [repo(i, language=f'Lang{i}') for i in range(12)]
+        parts = composition(items)
+        self.assertEqual(len(parts), 7)
+        self.assertEqual(sum(n for _, n in parts), 12)
+
+    def test_recent_push_boundaries(self):
+        items = [repo(1, pushed='2026-08-27T00:00:00Z'),
+                 repo(2, pushed='2026-08-26T23:59:59Z'),
+                 repo(3, pushed='2026-11-26T00:00:00Z'),
+                 repo(4, pushed=None), repo(5, private=True)]
+        self.assertEqual(recent_push_count(items, NOW), 1)
+
+    def test_render_compact_and_no_names(self):
+        out = render([repo(1, name='do-not-display'), repo(2, language='Kotlin')], NOW)
+        self.assertIn('a b', out)
+        self.assertIn('100.0%', out)
+        self.assertNotIn('do-not-display', out)
+        self.assertEqual(out.count('```'), 2)
+        self.assertNotIn('stars', out)
+
+    def test_large_and_empty_inventory(self):
+        self.assertIn('36 cells = 100%', render([repo(i) for i in range(50)], NOW))
+        self.assertIn('No eligible', render([], NOW, True))
+        self.assertIn('sample incomplete', render([], NOW, True))
+
+    def test_marker_safety_and_idempotence(self):
+        original = f'before\n{START}\nold\n{END}\nafter'
+        updated = replace_section(original, 'new')
+        self.assertEqual(updated, f'before\n{START}\nnew\n{END}\nafter')
+        self.assertEqual(replace_section(updated, 'new'), updated)
+        for invalid in ('none', f'{END}{START}', f'{START}{START}{END}'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replace_section(invalid, 'new')
 
 
 if __name__ == '__main__':

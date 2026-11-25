@@ -1,29 +1,29 @@
-# zerosuum.
-
-I'm Della, a software engineering student at Universitas Gadjah Mada, Indonesia.
-I mostly build web applications, and lately I've been exploring scientific software and reproducible computation.
-
-```text
-      . * .
-       \|/
-     -- | ,
-        |/       a little better, one change at a time.
-      \ |
-       \|
-      _/ \_
-```
-
-### Selected work
-
-- **SpiralFeed** — full-stack engineering for an aquaculture commerce platform; integrations, back-office workflows, and release quality.
-- **TigerCASPER** — ongoing scientific software work, with a focus on reproducibility and software testing.
-- **[MulaiDulu](https://github.com/zerosuum/uts-p1-24-541430-SV-24905)** — a task management application built with Laravel, Vue, PostgreSQL, and Docker.
-- **[RAG Engine](https://github.com/zerosuum/rag-engine)** — document retrieval coursework using FastAPI, ChromaDB, and MCP.
-
-### Field log
-
 <!-- FIELDLOG:START -->
-The first public activity snapshot has not been generated yet.
-<!-- FIELDLOG:END -->
+```text
+zerosuum.
+writing python for data, debugging drylabs.
 
-[Browse repositories](https://github.com/zerosuum?tab=repositories)
+public code / language composition
+
+a a a a a a a a a a b b
+b b b b b b c c c d d e
+e f g g g
+
+a  Kotlin                10   34.5%
+b  Python                 8   27.6%
+c  PHP                    3   10.3%
+d  Blade                  2    6.9%
+e  JavaScript             2    6.9%
+f  Java                   1    3.5%
+g  Other / unclassified   3   10.3%
+
+   sum                   29  100.0%
+
+pushed in last 90d  3 / 29
+
+1 cell = 1 repository
+owned public non-forks; primary language
+not coding time; pushes may include others
+snapshot / 2026-11-25 UTC
+```
+<!-- FIELDLOG:END -->
